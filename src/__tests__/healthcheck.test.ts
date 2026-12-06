@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { runHealthCheck } from '../cron/healthcheck'
-import { detectWidget, extractScriptUrls, detectWidgetInBundle } from '../utils/widget'
+import { detectWidget, extractScriptUrls, detectWidgetInBundle, MAX_SCRIPT_URLS } from '../utils/widget'
 import { createMockKV } from './kv-mock'
 import type { Member, HealthStatus } from '../types'
 
@@ -154,9 +154,20 @@ describe('extractScriptUrls', () => {
     expect(extractScriptUrls('<html></html>', 'https://example.com')).toEqual([])
   })
 
-  it('caps at 10 scripts', () => {
-    const tags = Array.from({ length: 15 }, (_, i) => `<script src="/chunk${i}.js"></script>`).join('')
-    expect(extractScriptUrls(tags, 'https://example.com')).toHaveLength(10)
+  it('caps at MAX_SCRIPT_URLS scripts', () => {
+    const tags = Array.from({ length: 30 }, (_, i) => `<script src="/chunk${i}.js"></script>`).join('')
+    expect(extractScriptUrls(tags, 'https://example.com')).toHaveLength(MAX_SCRIPT_URLS)
+  })
+
+  it('reaches the 11th script, where Next.js sites often put the widget chunk', () => {
+    const tags = Array.from({ length: 13 }, (_, i) => `<script src="/chunk${i}.js"></script>`).join('')
+    expect(extractScriptUrls(tags, 'https://example.com')).toContain('https://example.com/chunk10.js')
+  })
+
+  it('keeps absolute scripts on the redirected host when given the final URL', () => {
+    const html = '<script src="https://www.example.com/app.js"></script>'
+    expect(extractScriptUrls(html, 'https://www.example.com/')).toEqual(['https://www.example.com/app.js'])
+    expect(extractScriptUrls(html, 'https://example.com')).toEqual([])
   })
 
   it('handles single-quoted src attributes', () => {

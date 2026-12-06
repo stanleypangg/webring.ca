@@ -1,3 +1,6 @@
+/** Most same-origin scripts to scan per page. Next.js pages often ship 12+ chunks. */
+export const MAX_SCRIPT_URLS = 20
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -5,7 +8,7 @@ function escapeRegex(value: string): string {
 /**
  * Extract same-origin `<script src="...">` URLs from raw HTML.
  *
- * Returns up to 10 resolved absolute URLs. Cross-origin scripts are excluded
+ * Returns up to MAX_SCRIPT_URLS resolved absolute URLs. Cross-origin scripts are excluded
  * because the widget markup will be compiled into the site's own bundles, not
  * third-party libraries.
  */
@@ -14,7 +17,7 @@ export function extractScriptUrls(html: string, baseUrl: string): string[] {
   const regex = /<script[^>]+src\s*=\s*["']([^"']+)["'][^>]*>/gi
   const base = new URL(baseUrl)
   let match
-  while ((match = regex.exec(html)) !== null && urls.length < 10) {
+  while ((match = regex.exec(html)) !== null && urls.length < MAX_SCRIPT_URLS) {
     try {
       const resolved = new URL(match[1], base)
       if (resolved.origin === base.origin) {

@@ -66,7 +66,7 @@ export async function runHealthCheck(
         const body = await res.text()
         let hasWidget = detectWidget(body, member.slug)
         if (!hasWidget) {
-          const scriptUrls = extractScriptUrls(body, member.url)
+          const scriptUrls = extractScriptUrls(body, res.url || member.url)
           for (const scriptUrl of scriptUrls) {
             try {
               const jsRes = await fetch(scriptUrl, {
