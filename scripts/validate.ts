@@ -178,7 +178,7 @@ for (const { current, base, changedFields } of editedMembers) {
           write(`- PASS: ${safeUrl} responded with HTTP ${res.status}`)
 
           const body = await res.text()
-          const widgetResult = await checkWidget(body, current.url, current.slug)
+          const widgetResult = await checkWidget(body, res.url || current.url, current.slug)
           if (widgetResult === 'html') {
             write('- PASS: Webring widget detected')
           } else if (widgetResult === 'bundle') {
@@ -278,7 +278,7 @@ for (const member of newMembers) {
       write(`- PASS: ${safeUrl} responded with HTTP ${res.status}`)
 
       const body = await res.text()
-      const widgetResult = await checkWidget(body, member.url, member.slug)
+      const widgetResult = await checkWidget(body, res.url || member.url, member.slug)
       if (widgetResult === 'html') {
         write('- PASS: Webring widget detected')
       } else if (widgetResult === 'bundle') {

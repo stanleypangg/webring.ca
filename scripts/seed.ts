@@ -50,8 +50,10 @@ try {
     ...flags,
   ], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] })
   storedMembers = parseStoredMembers(output)
-} catch {
+} catch (err) {
   // Key missing or KV unreachable: fall back to the member files.
+  const detail = (err as { stderr?: string }).stderr?.trim() || (err as Error).message
+  process.stderr.write(`Could not read stored members from KV: ${detail}\n`)
 }
 if (!storedMembers) {
   process.stdout.write('No stored members found in KV; using active flags from member files.\n')
