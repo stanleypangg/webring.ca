@@ -4,7 +4,6 @@ import Layout from './templates/Layout'
 import splash from './routes/splash'
 import redirect from './routes/redirect'
 import api from './routes/api'
-import { runHealthCheck } from './cron/healthcheck'
 import { runShuffle } from './cron/shuffle'
 
 const app = new Hono<{ Bindings: Bindings }>()
@@ -35,14 +34,7 @@ app.onError((_err, c) => {
 
 export default {
   fetch: app.fetch,
-  scheduled: async (event: ScheduledEvent, env: Bindings, ctx: ExecutionContext) => {
-    switch (event.cron) {
-      case '0 0 * * *':
-        ctx.waitUntil(runHealthCheck(env.WEBRING, env.DISCORD_WEBHOOK_URL))
-        break
-      case '0 0 * * SUN':
-        ctx.waitUntil(runShuffle(env.WEBRING))
-        break
-    }
+  scheduled: async (_event: ScheduledEvent, env: Bindings, ctx: ExecutionContext) => {
+    ctx.waitUntil(runShuffle(env.WEBRING))
   },
 }

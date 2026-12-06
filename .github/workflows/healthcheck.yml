@@ -1,0 +1,50 @@
+name: Health Check
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check sites without writing results
+        type: boolean
+        default: false
+  # Exercise changes to the checker itself, without secrets or writes
+  pull_request:
+    paths:
+      - 'scripts/healthcheck.ts'
+      - 'src/cron/healthcheck.ts'
+      - 'src/utils/**'
+      - '.github/workflows/healthcheck.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: healthcheck-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
+
+jobs:
+  healthcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - run: npm ci
+
+      - run: npx playwright install --with-deps chromium
+
+      - name: Dry run from member files
+        if: github.event_name == 'pull_request'
+        run: npx tsx scripts/healthcheck.ts --from-files
+
+      - name: Check members
+        if: github.event_name != 'pull_request'
+        run: npx tsx scripts/healthcheck.ts ${{ inputs.dry_run && '--dry-run' || '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

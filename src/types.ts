@@ -18,9 +18,10 @@ export interface HealthStatus {
   lastChecked: string
   consecutiveFails: number
   frameable?: boolean
+  /** Absent on records from the old Worker cron, whose failure counts are unreliable. */
+  checkedBy?: 'actions'
 }
 
 export type Bindings = {
   WEBRING: KVNamespace
-  DISCORD_WEBHOOK_URL?: string
 }

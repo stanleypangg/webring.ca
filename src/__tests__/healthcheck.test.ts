@@ -350,6 +350,7 @@ describe('runHealthCheck', () => {
       status: 'unreachable',
       lastChecked: '2025-01-01T00:00:00.000Z',
       consecutiveFails: 3,
+      checkedBy: 'actions',
     }
     const kv = createMockKV({
       members: JSON.stringify([alice]),
@@ -369,6 +370,7 @@ describe('runHealthCheck', () => {
       status: 'unreachable',
       lastChecked: '2025-01-01T00:00:00.000Z',
       consecutiveFails: 6,
+      checkedBy: 'actions',
     }
     const kv = createMockKV({
       members: JSON.stringify([alice]),
@@ -446,6 +448,7 @@ describe('runHealthCheck', () => {
       status: 'unreachable',
       lastChecked: '2025-01-01T00:00:00.000Z',
       consecutiveFails: 6,
+      checkedBy: 'actions',
     }
     const kv = createMockKV({
       members: JSON.stringify([alice]),
@@ -508,5 +511,55 @@ describe('runHealthCheck', () => {
     const status: HealthStatus = JSON.parse(raw!)
     expect(status.status).toBe('ok')
     expect(status.consecutiveFails).toBe(0)
+  })
+
+  it('ignores failure counts left by the old Worker cron', async () => {
+    const kv = createMockKV({
+      members: JSON.stringify([alice]),
+      'health:alice': JSON.stringify({ status: 'unreachable', lastChecked: '2026-12-06T00:00:00.000Z', consecutiveFails: 133 }),
+    })
+    mockFetch({ 'https://alice.example.com': 'error' })
+
+    await runHealthCheck(kv)
+
+    expect(JSON.parse((await kv.get('health:alice'))!).consecutiveFails).toBe(1)
+    expect(JSON.parse((await kv.get('members'))!)[0].active).toBe(true)
+  })
+
+  it('retries once before recording a failure', async () => {
+    const kv = createMockKV({ members: JSON.stringify([alice]) })
+    globalThis.fetch = vi.fn()
+      .mockRejectedValueOnce(new Error('reset'))
+      .mockResolvedValueOnce(new Response(VALID_WIDGET)) as typeof fetch
+
+    await runHealthCheck(kv)
+
+    expect(JSON.parse((await kv.get('health:alice'))!).status).toBe('ok')
+  })
+
+  it('leaves the record alone when bot protection answers', async () => {
+    const prev = JSON.stringify({ status: 'widget_missing', lastChecked: 'x', consecutiveFails: 6, checkedBy: 'actions' })
+    const kv = createMockKV({ members: JSON.stringify([alice]), 'health:alice': prev })
+    globalThis.fetch = vi.fn(async () =>
+      new Response('', { status: 429, headers: { 'x-vercel-mitigated': 'challenge' } })) as typeof fetch
+
+    await runHealthCheck(kv)
+
+    expect(await kv.get('health:alice')).toBe(prev)
+    expect(JSON.parse((await kv.get('members'))!)[0].active).toBe(true)
+  })
+
+  it.each([
+    ['ok when the rendered page has the widget', async () => true, 'ok'],
+    ['widget_missing when the rendered page lacks it', async () => false, 'widget_missing'],
+    ['nothing when rendering fails', async () => { throw new Error('timeout') }, undefined],
+  ])('records %s', async (_name, renderCheck, expected) => {
+    const kv = createMockKV({ members: JSON.stringify([alice]) })
+    mockFetch({ 'https://alice.example.com': { ok: true, status: 200, body: '<html></html>' } })
+
+    await runHealthCheck(kv, undefined, vi.fn(), renderCheck)
+
+    const raw = await kv.get('health:alice')
+    expect(raw ? JSON.parse(raw).status : undefined).toBe(expected)
   })
 })
