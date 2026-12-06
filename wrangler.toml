@@ -18,4 +18,5 @@ preview_id = "01172bfbf4c34fcda8ba59b2b64daf92"
 directory = "public"
 
 [triggers]
-crons = ["0 0 * * *", "0 0 * * SUN"]
+# Weekly ring shuffle. Health checks run in .github/workflows/healthcheck.yml.
+crons = ["0 0 * * SUN"]

@@ -1,7 +1,10 @@
-import type { HealthStatus } from '../types'
+import type { HealthStatus, Member } from '../types'
 import { getMembers, setMembers, getHealthStatus, setHealthStatus } from '../data'
 import { detectWidget, extractScriptUrls, detectWidgetInBundle } from '../utils/widget'
+import { isBotChallenge } from '../utils/bot-challenge'
 import { notifyDiscord, type HealthEvent } from './notify'
+
+const FETCH_TIMEOUT_MS = 15_000
 
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -34,10 +37,71 @@ function isFrameable(headers: Headers): boolean {
   return true
 }
 
+/** Looks for the widget in the rendered page. Throws if the page can't be rendered. */
+export type RenderCheck = (member: Member) => Promise<boolean>
+
+async function fetchSite(url: string): Promise<Response> {
+  return fetch(url, {
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    headers: { 'User-Agent': randomUA() },
+  })
+}
+
+async function findInScripts(html: string, baseUrl: string, slug: string): Promise<boolean> {
+  for (const scriptUrl of extractScriptUrls(html, baseUrl)) {
+    try {
+      const res = await fetchSite(scriptUrl)
+      if (res.ok && detectWidgetInBundle(await res.text(), slug)) return true
+    } catch {
+      // skip failed script fetches
+    }
+  }
+  return false
+}
+
+type CheckResult = Pick<HealthStatus, 'status' | 'httpStatus' | 'frameable'>
+
+/** Check one site. Returns null when the result is inconclusive. */
+async function checkMember(member: Member, renderCheck?: RenderCheck): Promise<CheckResult | null> {
+  let res: Response
+  let body: string
+  try {
+    res = await fetchSite(member.url)
+    if (isBotChallenge(res)) return null
+    if (!res.ok) return { status: 'http_error', httpStatus: res.status }
+    body = await res.text()
+  } catch {
+    return { status: 'unreachable' }
+  }
+
+  const details = { httpStatus: res.status, frameable: isFrameable(res.headers) }
+  if (
+    detectWidget(body, member.slug) ||
+    await findInScripts(body, res.url || member.url, member.slug)
+  ) {
+    return { status: 'ok', ...details }
+  }
+  if (renderCheck) {
+    try {
+      if (await renderCheck(member)) return { status: 'ok', ...details }
+    } catch {
+      return null
+    }
+  }
+  return { status: 'widget_missing', ...details }
+}
+
+/**
+ * Check every member site and update health records and `active` flags.
+ *
+ * Runs in GitHub Actions (scripts/healthcheck.ts), not in the Worker: a full
+ * run needs far more than the 50 outbound requests Workers Free allows.
+ */
 export async function runHealthCheck(
   kv: KVNamespace,
   discordWebhookUrl?: string,
   notify: typeof notifyDiscord = notifyDiscord,
+  renderCheck?: RenderCheck,
 ): Promise<void> {
   const members = await getMembers(kv)
 
@@ -46,68 +110,21 @@ export async function runHealthCheck(
   )
 
   const checkResults = await Promise.allSettled(
-    members.map(async (member, i) => {
+    members.map(async (member, i): Promise<HealthStatus | null> => {
+      let result = await checkMember(member, renderCheck)
+      if (result?.status === 'unreachable' || result?.status === 'http_error') {
+        result = await checkMember(member, renderCheck)
+      }
+      // Inconclusive: keep the previous record rather than count a failure
+      if (!result) return null
+
       const prev = prevStatuses[i]
-      try {
-        const res = await fetch(member.url, {
-          signal: AbortSignal.timeout(5000),
-          headers: { 'User-Agent': randomUA() },
-        })
-
-        if (!res.ok) {
-          return {
-            status: 'http_error' as const,
-            httpStatus: res.status,
-            lastChecked: new Date().toISOString(),
-            consecutiveFails: (prev?.consecutiveFails ?? 0) + 1,
-          }
-        }
-
-        const body = await res.text()
-        let hasWidget = detectWidget(body, member.slug)
-        if (!hasWidget) {
-          const scriptUrls = extractScriptUrls(body, member.url)
-          for (const scriptUrl of scriptUrls) {
-            try {
-              const jsRes = await fetch(scriptUrl, {
-                signal: AbortSignal.timeout(5000),
-                headers: { 'User-Agent': randomUA() },
-              })
-              if (!jsRes.ok) continue
-              const js = await jsRes.text()
-              if (detectWidgetInBundle(js, member.slug)) {
-                hasWidget = true
-                break
-              }
-            } catch {
-              // skip failed script fetches
-            }
-          }
-        }
-        const frameable = isFrameable(res.headers)
-
-        if (hasWidget) {
-          return {
-            status: 'ok' as const,
-            httpStatus: res.status,
-            lastChecked: new Date().toISOString(),
-            consecutiveFails: 0,
-            frameable,
-          }
-        }
-        return {
-          status: 'widget_missing' as const,
-          httpStatus: res.status,
-          lastChecked: new Date().toISOString(),
-          consecutiveFails: (prev?.consecutiveFails ?? 0) + 1,
-          frameable,
-        }
-      } catch {
-        return {
-          status: 'unreachable' as const,
-          lastChecked: new Date().toISOString(),
-          consecutiveFails: (prev?.consecutiveFails ?? 0) + 1,
-        }
+      const prevFails = prev?.checkedBy === 'actions' ? prev.consecutiveFails : 0
+      return {
+        ...result,
+        lastChecked: new Date().toISOString(),
+        consecutiveFails: result.status === 'ok' ? 0 : prevFails + 1,
+        checkedBy: 'actions',
       }
     })
   )
@@ -115,7 +132,7 @@ export async function runHealthCheck(
   const statusMap = new Map<string, HealthStatus>()
   for (let i = 0; i < members.length; i++) {
     const result = checkResults[i]
-    if (result.status === 'fulfilled') {
+    if (result.status === 'fulfilled' && result.value) {
       statusMap.set(members[i].slug, result.value)
     }
   }

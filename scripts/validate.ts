@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { resolve, join, basename } from 'node:path'
 import { detectWidget, extractScriptUrls, detectWidgetInBundle } from '../src/utils/widget'
+import { isBotChallenge } from '../src/utils/bot-challenge'
 import { hasResolvableMemberCoordinates } from '../src/utils/member-coords'
 
 interface MemberInput {
@@ -23,11 +24,6 @@ function write(text: string): void {
 }
 
 const BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-
-function isBotChallenge(res: Response): boolean {
-  if (res.status !== 429 && res.status !== 403 && res.status !== 503) return false
-  return res.headers.has('x-vercel-mitigated') || res.headers.has('cf-mitigated')
-}
 
 async function checkWidget(body: string, url: string, slug: string): Promise<'html' | 'bundle' | false> {
   if (detectWidget(body, slug)) return 'html'
@@ -178,7 +174,7 @@ for (const { current, base, changedFields } of editedMembers) {
           write(`- PASS: ${safeUrl} responded with HTTP ${res.status}`)
 
           const body = await res.text()
-          const widgetResult = await checkWidget(body, current.url, current.slug)
+          const widgetResult = await checkWidget(body, res.url || current.url, current.slug)
           if (widgetResult === 'html') {
             write('- PASS: Webring widget detected')
           } else if (widgetResult === 'bundle') {
@@ -278,7 +274,7 @@ for (const member of newMembers) {
       write(`- PASS: ${safeUrl} responded with HTTP ${res.status}`)
 
       const body = await res.text()
-      const widgetResult = await checkWidget(body, member.url, member.slug)
+      const widgetResult = await checkWidget(body, res.url || member.url, member.slug)
       if (widgetResult === 'html') {
         write('- PASS: Webring widget detected')
       } else if (widgetResult === 'bundle') {

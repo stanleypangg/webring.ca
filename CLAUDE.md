@@ -33,7 +33,7 @@ A webring for Canadian builders (developers, designers, founders). Hosted on Clo
 1. `members/*.json` -- each member has their own file (slug is the filename)
 2. `scripts/seed.ts` reads all member files, enriches coordinates, syncs to KV
 3. Routes read from KV via `src/data.ts`
-4. Health check cron writes status to KV via `src/data.ts`
+4. Nightly health check (GitHub Actions, `scripts/healthcheck.ts`) writes status to KV via the Cloudflare API
 5. Shuffle cron writes ring order to KV via `src/data.ts`
 
 ## Map Pipeline
